@@ -81,15 +81,9 @@ static uint8_t* _map(SfntLoader* loader, const string& path, uint32_t& size)
     return data;
 }
 
-static void _unmap(SfntLoader* loader)
+static void _unmap(SfntLoader* loader, uint8_t* data, TVG_UNUSED uint32_t size)
 {
-    auto reader = loader->reader;
-    if (!reader) return;
-
-    if (reader->data) {
-        UnmapViewOfFile(reader->data);
-        reader->data = nullptr;
-    }
+    if (data) UnmapViewOfFile(data);
     if (loader->mapping) {
         CloseHandle(loader->mapping);
         loader->mapping = nullptr;
@@ -110,21 +104,16 @@ static uint8_t* _map(TVG_UNUSED SfntLoader* loader, const char* path, uint32_t& 
     }
 
     auto data = (uint8_t*)mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
     if (data == (uint8_t*)-1) return nullptr;
     size = (uint32_t)info.st_size;
-    close(fd);
 
     return data;
 }
 
-static void _unmap(SfntLoader* loader)
+static void _unmap(TVG_UNUSED SfntLoader* loader, uint8_t* data, uint32_t size)
 {
-    auto reader = loader->reader;
-    if (!reader) return;
-    if (reader->data == (uint8_t*)-1) return;
-    munmap((void*)reader->data, reader->size);
-    reader->data = (uint8_t*)-1;
-    reader->size = 0;
+    munmap((void*)data, size);
 }
 #else
 static uint8_t* _map(SfntLoader* loader, const char* path, uint32_t& size)
@@ -145,6 +134,7 @@ static uint8_t* _map(SfntLoader* loader, const char* path, uint32_t& size)
     fseek(f, 0, SEEK_SET);
     auto ret = fread(data, sizeof(char), size, f);
     if (ret < size) {
+        tvg::free(data);
         fclose(f);
         return nullptr;
     }
@@ -154,13 +144,9 @@ static uint8_t* _map(SfntLoader* loader, const char* path, uint32_t& size)
     return data;
 }
 
-static void _unmap(SfntLoader* loader)
+static void _unmap(TVG_UNUSED SfntLoader* loader, uint8_t* data, TVG_UNUSED uint32_t size)
 {
-    auto reader = loader->reader;
-    if (!reader) return;
-    tvg::free(reader->data);
-    reader->data = nullptr;
-    reader->size = 0;
+    tvg::free(data);
 }
 #endif
 
@@ -242,7 +228,7 @@ void SfntLoader::clear()
         nomap = false;
     } else {
 #ifdef THORVG_FILE_IO_SUPPORT
-        _unmap(this);
+        if (reader) _unmap(this, reader->data, reader->size);
 #endif
     }
 
@@ -574,7 +560,10 @@ Result SfntLoader::open(const char* path, TVG_UNUSED const LoaderOps& ops)
     auto data = _map(this, path, size);
     if (!data) return Result::InvalidArguments;
     auto ret = gen(data, size, reader);
-    if (ret != Result::Success) return ret;
+    if (ret != Result::Success) {
+        _unmap(this, data, size);  // not a font: no reader took the data
+        return ret;
+    }
     name = tvg::filename(path);
     return reader->header();
 #endif
