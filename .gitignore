@@ -1,5 +1,7 @@
 build
 builddir
+.build
+.swiftpm
 doc
 .vscode
 .idea
