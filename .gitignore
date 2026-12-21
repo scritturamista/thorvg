@@ -10,3 +10,4 @@ doc
 *.tmp
 *.code-workspace
 .DS_Store
+Package.resolved
